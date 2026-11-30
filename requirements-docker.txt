@@ -1,4 +1,11 @@
-# Sahir web + agent stack (Docker minimal image — no STT/TTS).
+# Sahir minimal Docker image: web UI + agent stack (no STT/TTS wheels here).
+# Voice/STT/TTS deps live in requirements-docker-voice.txt (full image target only).
+# Silero VAD ONNX is fetched on first start into models/silero/ via scripts/setup_silero.sh
+# (onnxruntime arrives with faster-whisper on the full image).
+#
+# Kokoro / sherpa-onnx are opt-in later — not installed by default (see optional
+# requirements-docker-kokoro.txt; not referenced from the Dockerfile by default).
+
 ollama>=0.6.0
 python-dotenv>=1.0.0
 numpy>=2.0.0

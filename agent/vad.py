@@ -1,6 +1,6 @@
 """Silero VAD (MIT) streaming wrapper + utterance endpointer for the realtime voice loop.
 
-Uses the Silero v5 ONNX model that ships with pipecat (no extra download). Falls back to an
+Uses Silero VAD ONNX from models/silero/, pipecat bundle, or openwakeword. Falls back to an
 RMS energy detector if onnxruntime or the model file is unavailable.
 """
 
@@ -19,12 +19,32 @@ FRAME = 512  # 32 ms @ 16 kHz (required window for Silero v5)
 _CONTEXT = 64
 
 
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
 def _find_model() -> Path | None:
+    import os
+
+    env = os.environ.get("SILERO_VAD_PATH", "").strip()
+    if env:
+        p = Path(env)
+        if p.is_file():
+            return p
+
+    root = _repo_root()
+    for candidate in (
+        root / "models" / "silero" / "silero_vad.onnx",
+        Path("/app/models/silero/silero_vad.onnx"),
+    ):
+        if candidate.is_file():
+            return candidate
+
     try:
         import pipecat  # type: ignore
 
         p = Path(pipecat.__file__).parent / "audio" / "vad" / "data" / "silero_vad.onnx"
-        if p.exists():
+        if p.is_file():
             return p
     except Exception:
         pass
@@ -32,7 +52,7 @@ def _find_model() -> Path | None:
         import openwakeword  # type: ignore
 
         p = Path(openwakeword.__file__).parent / "resources" / "models" / "silero_vad.onnx"
-        if p.exists():
+        if p.is_file():
             return p
     except Exception:
         pass

@@ -1,0 +1,29 @@
+# buspc overlay: containerised app against host Ollama (native venv on :8765 stays the daily driver).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.buspc.yml up -d --build
+#
+# network_mode: host ignores port mappings — WEB_PORT=8767 binds on the host without taking 8765.
+
+services:
+  ollama:
+    profiles:
+      - bundled-ollama
+
+  voice-assistant:
+    network_mode: host
+    depends_on: !reset {}
+    ports: !reset []
+    environment:
+      OLLAMA_HOST: http://127.0.0.1:11434
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8767"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fk https://127.0.0.1:8767/api/health || curl -f http://127.0.0.1:8767/api/health",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s

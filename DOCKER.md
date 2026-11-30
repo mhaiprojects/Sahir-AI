@@ -1,227 +1,222 @@
 # Docker deployment
 
-Run the voice assistant web UI on another PC with Docker Compose. Includes:
+**On buspc (this dev machine), the daily driver is native `venv` + host Ollama on `127.0.0.1:11434` and systemd `voice-assistant-web.service` on port 8765.** Docker is the **portable / other-PC / VPS** path only. Do not enable native systemd web units and Docker publish of 8765 at the same time.
 
-- **voice-assistant** — FastAPI web UI, faster-whisper STT, Piper TTS
-- **ollama** — local LLM (`llama3.1:8b` by default)
+The default stack (`docker-compose.yml`) runs the **full** image (Whisper + Piper + Silero VAD) with a **bundled Ollama** container. Browser microphone capture is client-side; the app serves **HTTPS** so LAN devices can use the mic (`/dev/snd` is not passed into the container).
 
-Browser microphone capture is client-side; the container serves HTTPS so LAN devices can use the mic.
+## Phase 1 decisions (compose defaults)
+
+| Topic | Choice |
+|-------|--------|
+| LLM defaults | `qwen3:0.6b` + `nomic-embed-text`; `llama3.1:8b` opt-in only |
+| Host ports | Web **8767→8765**; Ollama **not** published on 11434 |
+| Voice assets | Download on first start (`PRELOAD_*=0`); Silero → `models/silero/` |
+| AMD buspc GPU | Vulkan overlay for bundled Ollama; never `:rocm` on gfx1012 |
+| NVIDIA | `docker-compose.gpu.yml` only |
+| Auth | `WEB_AUTH_ENABLED=true`; mount token via `SAHIR_WEB_TOKEN_FILE` |
+| Trials | `docker compose -p sahir-docker-trial` + `SAHIR_DATA_DIR` overrides |
 
 ## Requirements
 
 - Docker Engine 24+ and Docker Compose v2
-- ~8 GB free disk (Ollama model + Whisper + Piper)
-- Optional: NVIDIA GPU + [Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for faster inference
+- ~4–8 GB free disk for small Ollama models + voice downloads on first start
+- Optional: NVIDIA Container Toolkit **or** AMD Vulkan devices (see overlays below)
 
-## Quick start (another PC)
+## Quick start (portable / another PC)
 
-1. Copy the entire repository folder (e.g. `Sahir-AI/`) to the target machine.
+1. Copy the repository to the target machine.
 
-2. Create config:
+2. Generate a web token on the host (if you do not already have one):
 
    ```bash
-   cd Sahir-AI
+   bash scripts/generate_web_token.sh
+   export SAHIR_WEB_TOKEN_FILE="$HOME/.config/jahash-secrets/sahir-web-token.txt"
+   ```
+
+3. Create config (optional — compose works without a committed `.env`):
+
+   ```bash
    cp .env.docker.example .env
    ```
 
-3. (Recommended) Add your LAN IP to the TLS certificate so phones can use the mic. Edit `.env`:
+4. (Recommended) Point trial data away from a live `./data` tree:
 
    ```bash
-   WEB_CERT_SAN=DNS:localhost,DNS:voice-assistant,IP:127.0.0.1,IP:192.0.2.10
+   export SAHIR_DATA_DIR=/tmp/sahir-docker-trial/data
+   export SAHIR_PIPER_DIR=/tmp/sahir-docker-trial/models/piper
+   export SAHIR_SILERO_DIR=/tmp/sahir-docker-trial/models/silero
+   mkdir -p "$SAHIR_DATA_DIR" "$SAHIR_PIPER_DIR" "$SAHIR_SILERO_DIR"
    ```
 
-   Replace `192.0.2.10` (documentation placeholder) with the host's IP. Delete existing certs if regenerating:
+5. Add your LAN IP to the TLS certificate SAN in `.env` (`WEB_CERT_SAN=...`), then remove old certs if regenerating:
 
    ```bash
-   rm -f data/certs/web.crt data/certs/web.key
+   rm -f "${SAHIR_DATA_DIR:-./data}/certs/web.crt" "${SAHIR_DATA_DIR:-./data}/certs/web.key"
    ```
 
-4. Build and start:
+6. Build and start:
 
    ```bash
-   docker compose up -d --build
+   docker compose -p sahir-docker-trial up -d --build
    ```
 
-5. Watch first-start progress (Ollama model pull + Whisper download):
+7. Watch first-start progress (Ollama pulls + Piper + Silero + Whisper cache):
 
    ```bash
-   docker compose logs -f voice-assistant
-   docker compose logs -f ollama
+   docker compose -p sahir-docker-trial logs -f voice-assistant
+   docker compose -p sahir-docker-trial logs -f ollama
    ```
 
-6. Open in a browser:
+8. Open:
 
    ```
-   https://<host-ip>:8765
+   https://<host-ip>:8767
    ```
 
-   Accept the self-signed certificate. Hard-refresh after updates: **Ctrl+Shift+R**.
+   Accept the self-signed certificate. Log in at `/login` with the token from `SAHIR_WEB_TOKEN_FILE`.
+
+Hardcoded `container_name` values are **not** used so multiple projects (`-p sahir-docker-trial`) can coexist.
 
 ## Ports
 
-| Port | Service |
-|------|---------|
-| 8765 | Web UI (HTTPS when certs present) |
-| 11434 | Ollama API (optional; exposed for debugging) |
+| Port | Role |
+|------|------|
+| **8767** (host) → 8765 (container) | Web UI HTTPS (default publish) |
+| 8765 (host) | **Reserved** for native systemd on buspc — compose does not use it by default |
+| 11434 | Bundled Ollama **compose network only** — not published to the host by default |
 
-Change host ports in `.env`: `WEB_PUBLISH_PORT`, `OLLAMA_PUBLISH_PORT`.
+Optional Ollama host publish is **off** unless you add an explicit override with a non-default host port (never default-map 11434). See comments in `.env.docker.example`.
 
-## Volumes (persisted on host)
+## Volumes
 
-| Path | Purpose |
-|------|---------|
-| `./data/` | SQLite logs, TLS certs, Whisper HF cache |
-| `./models/piper/` | Piper voice ONNX |
-| Docker volume `ollama_data` | Ollama models |
+| Host path | Container | Purpose |
+|-----------|-----------|---------|
+| `${SAHIR_DATA_DIR:-./data}` | `/app/data` | SQLite, logs, TLS certs, Whisper HF cache |
+| `${SAHIR_PIPER_DIR:-./models/piper}` | `/app/models/piper` | Piper ONNX |
+| `${SAHIR_SILERO_DIR:-./models/silero}` | `/app/models/silero` | Silero VAD ONNX |
+| Docker volume `ollama_data` | Ollama models | Bundled Ollama only |
 
-## Web login token (required by default)
+## Web authentication
 
-The image runs `python bot.py --web` with **`WEB_AUTH_ENABLED=true`** by default. Before the container will accept traffic you must provide a token:
-
-1. On the host (or in the image build context), run `bash scripts/generate_web_token.sh` so  
-   `~/.config/jahash-secrets/sahir-web-token.txt` exists (or set `WEB_AUTH_TOKEN_FILE` to another path).
-2. Mount that file into the container and set the env var, for example in `docker-compose.yml`:
-
-   ```yaml
-   environment:
-     WEB_AUTH_TOKEN_FILE: /run/secrets/sahir-web-token
-   volumes:
-     - ${HOME}/.config/jahash-secrets/sahir-web-token.txt:/run/secrets/sahir-web-token:ro
-   ```
-
-   Or pass **`WEB_AUTH_TOKEN`** via a Docker secret / env (never commit it).
-
-3. Open `https://<host-ip>:8765/login` and paste the token once (or use `/login?token=…` on a phone).
-
-If the token is missing, the app **fails closed**: only `/login`, `/api/health`, and `/api/auth/status` respond; everything else returns **503** until a token is configured. `bot.py --web` still **exits at startup** with the same message (preferred for native/systemd).
-
-For a trusted isolated lab only, set `WEB_AUTH_ENABLED=false` in `.env` (not recommended on LAN).
-
-Entrypoints unchanged: **`Dockerfile` CMD** `python bot.py --web`, **`systemd`/`voice-assistant.sh`** — all require the token file or env when auth is enabled.
-
-## Commands
+`WEB_AUTH_ENABLED=true` by default. Mount the token file before `compose up`:
 
 ```bash
-docker compose ps
-docker compose logs -f voice-assistant
-docker compose restart voice-assistant
-docker compose down
-docker compose down -v   # also removes Ollama volume
+export SAHIR_WEB_TOKEN_FILE="$HOME/.config/jahash-secrets/sahir-web-token.txt"
 ```
 
-Health check: `curl -k https://localhost:8765/api/health`
+Compose wires `WEB_AUTH_TOKEN_FILE=/run/secrets/web_token` from that path. Alternatively set `WEB_AUTH_TOKEN` in `.env` for lab-only setups (never commit).
 
-## GPU (optional)
+- **`/api/health`** is public (minimal body when unauthenticated).
+- Other HTTP APIs and `/ws/voice` require Bearer token or login cookie.
+- If auth is on and no token is configured, the app **fails closed** (`bot.py --web` exits at startup on native; container exits if misconfigured).
+
+Isolated lab: `WEB_AUTH_ENABLED=false` in `.env` (not recommended on LAN).
+
+## buspc: host Ollama overlay
+
+Native venv + host Ollama stays the daily driver. To run the **app** in Docker against **host** Ollama without a second Ollama container:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+export SAHIR_WEB_TOKEN_FILE=...
+docker compose -f docker-compose.yml -f docker-compose.buspc.yml -p sahir-docker-trial up -d --build
 ```
 
-Sets `WHISPER_DEVICE=cuda` and passes GPUs to Ollama.
+- `network_mode: host` on the app — binds **8767** via `WEB_PORT=8767` (8765 stays with systemd).
+- Bundled `ollama` service is profile-gated and does not start.
+- `OLLAMA_HOST=http://127.0.0.1:11434`
 
-## Cursor CLI (optional)
+## GPU overlays
 
-The container does **not** include `cursor-agent`. To enable Cursor routing, mount from the host:
+| File | Use when |
+|------|----------|
+| `docker-compose.gpu.yml` | **NVIDIA only** — passes GPUs to Ollama and sets `WHISPER_DEVICE=cuda` |
+| `docker-compose.vulkan.yml` | **AMD Vulkan** discrete GPU for bundled Ollama (`OLLAMA_VULKAN=1`, `/dev/kfd`, `/dev/dri`) |
 
-```bash
-# Edit paths in docker-compose.cursor.yml or use env vars:
-export CURSOR_WORKSPACE_HOST=/path/to/your/project
-export CURSOR_AGENT_BIN_HOST=/usr/local/bin/cursor-agent
+Do **not** use `ollama/ollama:rocm` or `HSA_OVERRIDE_GFX_VERSION` on RX 5500 / gfx1012. Vulkan path: [Ollama Docker — Vulkan](https://docs.ollama.com/docker#vulkan).
 
-docker compose -f docker-compose.yml -f docker-compose.cursor.yml up -d
-```
+Not needed when using host Ollama (buspc overlay).
 
-## Bake models into the image (offline / air-gapped)
+## Cursor CLI overlay
 
-Larger image, no download on first run:
-
-```bash
-PRELOAD_WHISPER=1 docker compose build --no-cache
-```
-
-Or set `PRELOAD_WHISPER=1` in `.env` before `docker compose up --build`.
-
-## What works in Docker
-
-- Web UI, live + final transcription, chat routing via Ollama
-- Piper TTS playback in browser
-- SQLite request logs and voice commands
-- HTTPS for LAN microphone access
-
-## What does not (without host mounts)
-
-- Push-to-talk hotkey / wake word (desktop-only)
-- PC control (open apps, `pactl` volume)
-- Cursor CLI (unless mounted via `docker-compose.cursor.yml`)
-
-## Troubleshooting
-
-| Issue | Fix |
-|-------|-----|
-| Mic blocked on phone/tablet | Use `https://` not `http://`; add LAN IP to `WEB_CERT_SAN`; regenerate certs |
-| Ollama errors | `docker compose logs ollama`; ensure model pulled: `docker exec voice-assistant-ollama ollama pull llama3.1:8b` |
-| Slow first transcription | Set `PRELOAD_WHISPER=1` and rebuild, or wait for HF download |
-| Old UI in browser | Hard refresh (Ctrl+Shift+R) |
+`cursor-agent` is **unsupported** inside a standalone container. `docker-compose.cursor.yml` only mounts the host binary and workspace (buspc experimentation). It needs the host user's `cursor-agent login` state and may still fail for shell tools. **Never** bake `CURSOR_API_KEY` into the image.
 
 ## Image targets
 
-| Target | Tag (PoC) | Contents |
-|--------|-----------|----------|
-| **minimal** | `sahir-poc:minimal` | Agent stack, auth, router tiers, activity UI; `WEB_VOICE_ENABLED=false` (voice APIs return 503) |
-| **full** | `sahir-poc:full` | minimal + `requirements-docker-voice.txt` (Whisper, Piper) |
+| Target | Contents |
+|--------|----------|
+| **minimal** | Agent stack, auth, activity UI; `WEB_VOICE_ENABLED=false` |
+| **full** (default build) | minimal + `requirements-docker-voice.txt` (Whisper, Piper; Silero fetched at runtime) |
 
 ```bash
-docker build --target minimal -t sahir-poc:minimal .
-docker build --target full -t sahir-poc:full .
+docker build --target minimal -t sahir:minimal .
+docker build --target full -t sahir:full .
 ```
 
-`requirements-docker.txt` includes `sqlite-vec`, `pypdf`, and `requests` for the local-first agent layer.
+`PRELOAD_WHISPER=0` and `PRELOAD_PIPER=0` by default — models land in volumes on first start. Set build-args to `1` only for offline/air-gapped images.
 
-## VPS proof of concept (local trial only)
+Piper is the default TTS (~60 MB voice). Kokoro / sherpa-onnx are **opt-in later** (`requirements-docker-kokoro.txt` is documentation only).
 
-`docker-compose.vps.yml` runs a **CPU-only** stack for GitHub #23 prep. It does **not** publish host ports **8765** or **11434** (native Sahir / host Ollama stay untouched). The app listens on **`127.0.0.1:8768`**.
+## systemd (native buspc — not part of Docker)
 
-| Piece | PoC choice |
-|-------|------------|
-| App | `minimal` image, non-root user `sahir` (uid 10001) |
-| LLM | `ollama/ollama` on the compose network only (no host port) |
-| Models | `ollama-init` pulls `qwen3:0.6b` + `nomic-embed-text` inside the trial volume (&lt;1 GB) |
-| Auth | `WEB_AUTH_TOKEN_FILE=/run/secrets/web_token` — host file via `SAHIR_POC_SECRET_FILE` (never bake or commit) |
-| TLS | Self-signed certs in the `sahir_vps_data` volume; production: **Caddy** (commented service in compose) or mount real certs read-only |
+Unit templates live in `systemd/`. Install with `bash scripts/install_systemd.sh`. **`install_systemd.sh --enable` refuses** if something already serves port 8765.
 
-**Sizing (CPU VPS, indicative):** 2 vCPU, **4–8 GB RAM** for minimal + small models; allow **~6–10 GB disk** for Ollama volume + app image (minimal ≈ hundreds of MB; full adds ~1–2 GB for voice libs). Whisper/Piper add RAM at runtime — use **full** only when voice is required.
+- `voice-assistant-web.service` — `bot.py --web` (HTTPS UI).
+- `voice-assistant.service` — desktop PTT/wake (no `--web`).
 
-**Local smoke (from repo root):**
+Do **not** enable both native web and Docker on the same host port. Docker docs do not ask you to enable systemd units.
+
+## VPS proof of concept
+
+`docker-compose.vps.yml` runs a **minimal** CPU stack bound to **`127.0.0.1:8768`** with auth via `SAHIR_POC_SECRET_FILE`. It does **not** publish 8765 or 11434.
+
+**Approved remote access for a real VPS:** join the machine with **Tailscale** (or similar) and hit `https://127.0.0.1:8768` on the server — **not** a public Caddy/443 reverse proxy. The commented Caddy service in the compose file is intentional.
+
+Local smoke (from repo root):
 
 ```bash
 TOKEN_DIR=$(mktemp -d)
 head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 32 >"$TOKEN_DIR/web_token.txt"
 export SAHIR_POC_SECRET_FILE="$TOKEN_DIR/web_token.txt"
 timeout 900 docker compose -f docker-compose.vps.yml up -d --build
-# wait for healthy app + completed ollama-init
 curl -sk https://127.0.0.1:8768/api/health | head
-curl -sk https://127.0.0.1:8768/api/projects   # expect 401
 TOKEN=$(tr -d '\n' <"$TOKEN_DIR/web_token.txt")
 curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8768/api/projects
-curl -sk -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"message":"Say hi in one short sentence.","mode":"chat","route":true}' \
-  https://127.0.0.1:8768/api/agent/chat
 timeout 120 docker compose -f docker-compose.vps.yml down -v --rmi local
 rm -rf "$TOKEN_DIR"
 ```
 
-All trial resources are labelled `com.sahir.trial=jw12` and use project name **`sahir-vps-poc`**. Tear down with `docker compose -f docker-compose.vps.yml down -v --rmi local` and `docker image rm sahir-poc:minimal` if the tag remains. **Do not** run `docker system prune` on shared hosts.
+Trial resources use project name `sahir-vps-poc` and label `com.sahir.trial=jw12`.
 
-Optional overrides: copy `.env.docker.vps.example` → `.env.docker.vps`.
+### Still needed for a production VPS
 
-### Still needed for a real VPS (pending — no spending in this task)
-
-- [ ] Rent a VPS and static IP
-- [ ] DNS A/AAAA record + firewall (443/22 only)
-- [ ] Production TLS (Let's Encrypt via Caddy or cert mount)
-- [ ] Off-site backups for `data/` and Ollama volume
+- [ ] VPS + firewall allowing **Tailscale** (not public 443 to Sahir by default)
+- [ ] Off-site backups for app data and Ollama volume
 - [ ] Monitoring, log rotation, upgrade process
+- [ ] (Optional) Let's Encrypt only if you deliberately choose a public edge — not the default PoC path
+
+## Commands
+
+```bash
+docker compose -p sahir-docker-trial ps
+docker compose -p sahir-docker-trial logs -f voice-assistant
+docker compose -p sahir-docker-trial restart voice-assistant
+docker compose -p sahir-docker-trial down
+docker compose -p sahir-docker-trial down -v   # removes bundled Ollama volume
+```
+
+Health: `curl -k https://localhost:8767/api/health` (or 8768 for VPS PoC).
+
+## Troubleshooting
+
+| Issue | Fix |
+|-------|-----|
+| Mic blocked on phone/tablet | Use `https://`; add LAN IP to `WEB_CERT_SAN`; regenerate certs in data volume |
+| Voice uses energy VAD | Ensure `models/silero/silero_vad.onnx` exists (`scripts/setup_silero.sh`); check volume mount |
+| Ollama errors | `docker compose logs ollama`; verify pulls in voice-assistant logs (`qwen3:0.6b`, `nomic-embed-text`) |
+| Auth 503 / container exit | Set `SAHIR_WEB_TOKEN_FILE` or `WEB_AUTH_TOKEN` |
+| Port clash with native 8765 | Use default `WEB_PUBLISH_PORT=8767` or buspc overlay with `WEB_PORT=8767` |
+| Old UI | Hard refresh (Ctrl+Shift+R) |
 
 ## Security
 
-The web UI uses **shared-token auth** when `WEB_AUTH_ENABLED=true` (default). Mount the token file or set `WEB_AUTH_TOKEN` via secrets — never commit tokens. For untrusted networks, keep auth on and terminate TLS at a reverse proxy.
+Shared-token auth when `WEB_AUTH_ENABLED=true`. Mount tokens via secrets or env — never commit. For VPS, prefer Tailscale-to-localhost over exposing the UI on the public internet without extra hardening.

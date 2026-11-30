@@ -2,8 +2,6 @@
 # Sahir web — targets: minimal (text/agent), full (+ Whisper/Piper voice).
 FROM python:3.12-slim-bookworm AS base
 
-LABEL com.sahir.trial=jw12
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
@@ -19,7 +17,7 @@ RUN pip install --no-cache-dir -r requirements-docker.txt
 
 COPY . .
 
-RUN chmod +x docker/entrypoint.sh scripts/setup_models.sh scripts/docker_preload_whisper.py
+RUN chmod +x docker/entrypoint.sh scripts/setup_models.sh scripts/setup_silero.sh scripts/docker_preload_whisper.py
 
 FROM base AS minimal
 
@@ -43,12 +41,13 @@ CMD ["python", "bot.py", "--web"]
 FROM base AS full
 
 ARG PRELOAD_WHISPER=0
-ARG PRELOAD_PIPER=1
+ARG PRELOAD_PIPER=0
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HF_HOME=/app/data/huggingface \
     PRELOAD_WHISPER=${PRELOAD_WHISPER} \
+    PRELOAD_PIPER=${PRELOAD_PIPER} \
     WEB_VOICE_ENABLED=true
 
 RUN apt-get update && apt-get install -y --no-install-recommends libportaudio2 wget \

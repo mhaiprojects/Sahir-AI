@@ -1,5 +1,7 @@
 # VPS PoC (local trial only): minimal app + internal Ollama on 127.0.0.1:8768.
-# Does NOT bind host 8765 or 11434.
+# Does NOT bind host 8765 or 11434 (native buspc daily driver untouched).
+# Approved remote access: Tailscale (or similar) to this host, then curl/browser to 127.0.0.1:8768 —
+# NOT a public reverse proxy. Caddy below is intentionally commented out.
 #
 #   export SAHIR_POC_SECRET_FILE=/tmp/sahir-poc-xxxxx/web_token.txt
 #   cp .env.docker.vps.example .env.docker.vps   # optional overrides
@@ -86,7 +88,7 @@ services:
       retries: 8
       start_period: 120s
 
-  # Optional production TLS (disabled for local PoC — app uses self-signed certs in data volume).
+  # Public Caddy/443 is NOT the approved VPS path — use Tailscale-to-localhost only (see DOCKER.md).
   # caddy:
   #   image: caddy:2.9-alpine
   #   labels: *sahir-labels

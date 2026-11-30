@@ -1,0 +1,19 @@
+# Vulkan GPU for bundled Ollama on AMD discrete GPUs (e.g. RX 5500 / gfx1012).
+# Not for NVIDIA (use docker-compose.gpu.yml). Not needed with host Ollama (buspc overlay).
+#
+# Official guide: https://docs.ollama.com/docker#vulkan
+#
+#   docker compose -f docker-compose.yml -f docker-compose.vulkan.yml up -d --build
+#
+# Uses standard ollama/ollama — never ollama/ollama:rocm on gfx1012. Does not publish 11434.
+
+services:
+  ollama:
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - ${OLLAMA_VIDEO_GID:-985}
+      - ${OLLAMA_RENDER_GID:-989}
+    environment:
+      OLLAMA_VULKAN: "1"

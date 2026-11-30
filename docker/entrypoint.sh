@@ -5,10 +5,10 @@ set -euo pipefail
 cd /app
 
 if [[ "$(id -u)" -eq 0 ]]; then
-  mkdir -p data/logs data/certs models/piper
-  chown -R sahir:sahir data models/piper 2>/dev/null || chown -R 10001:10001 data models/piper
+  mkdir -p data/logs data/certs models/piper models/silero
+  chown -R sahir:sahir data models/piper models/silero 2>/dev/null || chown -R 10001:10001 data models/piper models/silero
 else
-  mkdir -p data/logs data/certs models/piper
+  mkdir -p data/logs data/certs models/piper models/silero
 fi
 
 # HuggingFace / faster-whisper cache (persisted volume)
@@ -73,6 +73,10 @@ if [[ "${_voice_on}" == "1" || "${_voice_on}" == "true" || "${_voice_on}" == "ye
     echo "Downloading Piper voice ${VOICE}..."
     bash scripts/setup_models.sh
   fi
+  if [[ ! -f "models/silero/silero_vad.onnx" ]]; then
+    echo "Downloading Silero VAD ONNX..."
+    bash scripts/setup_silero.sh
+  fi
 fi
 
 if [[ "${PRELOAD_WHISPER:-0}" == "1" ]]; then
@@ -81,6 +85,17 @@ if [[ "${PRELOAD_WHISPER:-0}" == "1" ]]; then
 fi
 
 if [[ "$(id -u)" -eq 0 ]]; then
+  if chown -R sahir:sahir data models/piper models/silero "${HF_HOME}" 2>/dev/null; then
+    _owner="sahir:sahir"
+  else
+    chown -R 10001:10001 data models/piper models/silero "${HF_HOME}"
+    _owner="10001:10001"
+  fi
+  if [[ -f "${CERT_DIR}/web.crt" && -f "${CERT_DIR}/web.key" ]]; then
+    chown "${_owner}" "${CERT_DIR}/web.crt" "${CERT_DIR}/web.key"
+    chmod 644 "${CERT_DIR}/web.crt"
+    chmod 600 "${CERT_DIR}/web.key"
+  fi
   exec gosu sahir "$@"
 fi
 exec "$@"

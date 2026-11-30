@@ -35,7 +35,7 @@ data/huggingface/
 
 # Downloaded models (large binaries). Fetch with scripts/setup_models.sh
 # and scripts/setup_kokoro.sh instead of committing them.
-models/
+models/*
 !models/README.md
 
 # Editor / tool state

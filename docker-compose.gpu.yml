@@ -1,9 +1,11 @@
-# Optional GPU override for Ollama + faster-whisper on NVIDIA hosts.
+# NVIDIA-only GPU override (NVIDIA Container Toolkit + WHISPER_DEVICE=cuda).
+#
+# Do NOT use on buspc / AMD RX 5500 / gfx1012 — ROCm images and HSA_OVERRIDE_GFX_VERSION
+# are unsupported there. For AMD discrete Vulkan use docker-compose.vulkan.yml.
+# On buspc the daily driver is native venv + host Ollama; prefer that over bundling Ollama in Docker.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
-#
-# Requires: NVIDIA Container Toolkit
 
 services:
   ollama:

@@ -1,9 +1,9 @@
-# Optional: mount Cursor CLI from the host for "Route via Cursor" features.
+# cursor-agent is unsupported inside a standalone container image (no baked login, no reliable shell tools).
+# This host-mount overlay is for buspc experimentation only — needs the host cursor-agent binary,
+# workspace, and the host user's cursor-agent login/config. May still fail for shell/MCP tools.
+# Never bake CURSOR_API_KEY into the image.
 #
-# Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.cursor.yml up -d
-#
-# Adjust host paths to match your machine.
 
 services:
   voice-assistant:

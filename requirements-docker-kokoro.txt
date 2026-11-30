@@ -1,0 +1,2 @@
+# Optional Kokoro TTS (not installed by default — Piper-only Docker path for ~60 MB voices).
+# sherpa-onnx Moonshine/KWS similarly stay opt-in on the host; do not add to the default image.

@@ -1,21 +1,19 @@
-# Sahir stack: web UI + Ollama LLM
+# Sahir portable stack: full voice + bundled Ollama (no host 11434/8765 by default).
 #
 # Quick start:
+#   export SAHIR_WEB_TOKEN_FILE="$HOME/.config/jahash-secrets/sahir-web-token.txt"
 #   cp .env.docker.example .env
-#   docker compose up -d --build
-#   docker compose logs -f voice-assistant
+#   docker compose -p sahir-docker-trial up -d --build
 #
-# Open: https://<host-ip>:8765  (accept self-signed cert for LAN mic access)
+# Open: https://<host-ip>:8767  (default publish; native buspc uses 8765 via systemd)
 
 services:
   ollama:
-    image: ollama/ollama:latest
-    container_name: voice-assistant-ollama
+    image: ollama/ollama:0.32.15
     restart: unless-stopped
     volumes:
       - ollama_data:/root/.ollama
-    ports:
-      - "${OLLAMA_PUBLISH_PORT:-11434}:11434"
+    # Ollama API stays on the compose network unless you add an optional publish override (see DOCKER.md).
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 15s
@@ -27,37 +25,55 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: ${DOCKER_BUILD_TARGET:-full}
       args:
         PRELOAD_WHISPER: ${PRELOAD_WHISPER:-0}
-        PRELOAD_PIPER: ${PRELOAD_PIPER:-1}
-    container_name: voice-assistant-web
+        PRELOAD_PIPER: ${PRELOAD_PIPER:-0}
     restart: unless-stopped
     depends_on:
       ollama:
-        condition: service_started
+        condition: service_healthy
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       OLLAMA_HOST: http://ollama:11434
-      OLLAMA_PULL_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:0.6b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      OLLAMA_PULL_MODELS: ${OLLAMA_PULL_MODELS:-qwen3:0.6b,nomic-embed-text}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8765"
+      WEB_AUTH_ENABLED: ${WEB_AUTH_ENABLED:-true}
+      WEB_AUTH_TOKEN_FILE: /run/secrets/web_token
       WEB_SSL_CERT: data/certs/web.crt
       WEB_SSL_KEY: data/certs/web.key
       WAKEWORD_ENABLED: "false"
       HF_HOME: /app/data/huggingface
       PRELOAD_WHISPER: ${PRELOAD_WHISPER:-0}
+      PRELOAD_PIPER: ${PRELOAD_PIPER:-0}
+      WEB_VOICE_ENABLED: ${WEB_VOICE_ENABLED:-true}
+    secrets:
+      - web_token
     ports:
-      - "${WEB_PUBLISH_PORT:-8765}:8765"
+      - "${WEB_PUBLISH_PORT:-8767}:8765"
     volumes:
-      - ./data:/app/data
-      - ./models/piper:/app/models/piper
+      - ${SAHIR_DATA_DIR:-./data}:/app/data
+      - ${SAHIR_PIPER_DIR:-./models/piper}:/app/models/piper
+      - ${SAHIR_SILERO_DIR:-./models/silero}:/app/models/silero
     healthcheck:
-      test: ["CMD", "curl", "-fk", "https://127.0.0.1:8765/api/health"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fk https://127.0.0.1:8765/api/health || curl -f http://127.0.0.1:8765/api/health",
+        ]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 180s
+
+secrets:
+  web_token:
+    file: ${SAHIR_WEB_TOKEN_FILE:?Set SAHIR_WEB_TOKEN_FILE to a host token file (see DOCKER.md)}
 
 volumes:
   ollama_data:
