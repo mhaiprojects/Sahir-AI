@@ -191,6 +191,12 @@ python scripts/test_web.py
 
 ## Cursor CLI
 
+Persistent agent chat for this repo (resume in any session):
+
+```bash
+cursor-agent --resume 5c18972e-d167-4233-b306-9b8f3b57bb15
+```
+
 Ensure you are logged in:
 
 ```bash
